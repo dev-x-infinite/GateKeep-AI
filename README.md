@@ -33,7 +33,9 @@ flowchart TD
 
         subgraph "Services Layer (app/services/)"
             Extractor["app/services/extractor.py\n(PDF/TXT Parsing)"]
-            Chunker["app/services/chunker.py\n(Sliding Window)"]
+            Chunker["app/services/chunker.py\n(Sliding Window & Section Tracking)"]
+            BM25Service["app/services/bm25.py\n(Okapi BM25 & Reciprocal Rank Fusion)"]
+            Reranker["app/services/reranker.py\n(Gemini Flash Listwise Reranker)"]
             Gemini["app/services/gemini.py\n(Embeddings & Generation)"]
         end
 
@@ -108,7 +110,7 @@ flowchart TD
 |---|---|
 | [app/db/base.py](file:///c:/Coding/Production-Rag/app/db/base.py) | **Declarative Base**: Declares `class Base(DeclarativeBase)` using SQLAlchemy 2.0 modern declarative mapping. Maintains the unified catalog of all relational tables and columns. |
 | [app/db/session.py](file:///c:/Coding/Production-Rag/app/db/session.py) | **PostgreSQL Connection Pool**: Initializes SQLAlchemy `engine` with `pool_pre_ping=True` (resilient auto-reconnects). Creates the `SessionLocal` factory. Defines `get_db()`, a FastAPI dependency that yields a database transaction per request and guarantees session closure in a `finally:` block. |
-| [app/db/chroma.py](file:///c:/Coding/Production-Rag/app/db/chroma.py) | **ChromaDB Vector Store Adapter**: Configures `chromadb.PersistentClient` targeting `./chroma_db` with cosine similarity (`hnsw:space: cosine`). Implements `add_chunks_to_vector_db` (stores chunks, precomputed 768-dim embeddings, and metadata), `delete_document_from_vector_db` (cascading vector purge), and `query_vector_db` (retrieves nearest neighbors strictly filtered by `user_id`). |
+| [app/db/chroma.py](file:///c:/Coding/Production-Rag/app/db/chroma.py) | **ChromaDB Vector Store & Hybrid Search Adapter**: Configures `chromadb.PersistentClient` targeting `./chroma_db` with cosine similarity (`hnsw:space: cosine`). Implements `add_chunks_to_vector_db`, `delete_document_from_vector_db`, `get_all_user_chunks`, `query_vector_db`, and `hybrid_search` (executes dense vector query in parallel with BM25 keyword query over the user's chunk collection and merges with RRF). |
 
 ---
 
@@ -138,7 +140,9 @@ flowchart TD
 | File | Purpose & Responsibilities |
 |---|---|
 | [app/services/extractor.py](file:///c:/Coding/Production-Rag/app/services/extractor.py) | **File Text Extractor**: Pure Python parser using `pypdf` and stream I/O. Supports `.pdf` and `.txt`. Preserves 1-based `page_number` for each extracted page so downstream citations can accurately cite pages. Rejects scanned/empty files early. |
-| [app/services/chunker.py](file:///c:/Coding/Production-Rag/app/services/chunker.py) | **Text Chunker**: Overlapping sliding-window chunker (default: 800-char chunk size, 100-char overlap). Preserves `page_number`, assigns sequential `chunk_index`, and prevents trailing duplicate sliver slices. |
+| [app/services/chunker.py](file:///c:/Coding/Production-Rag/app/services/chunker.py) | **Recursive Chunker with Section Tracking**: Hierarchical recursive splitter (`\n\n`, `\n`, `. `, ` `) with configurable overlap. Detects section headings (Markdown `#`, numbered `1.1`, all-caps labels) and attaches both `section` and `page_number` to metadata for citation accuracy. |
+| [app/services/bm25.py](file:///c:/Coding/Production-Rag/app/services/bm25.py) | **Okapi BM25 & Reciprocal Rank Fusion**: Zero-dependency pure Python keyword ranking engine implementing BM25 term weighting ($k_1=1.5, b=0.75$) with IDF scoring, plus Reciprocal Rank Fusion (`reciprocal_rank_fusion` with $k=60$) to merge dense vector ranks with sparse keyword ranks. |
+| [app/services/reranker.py](file:///c:/Coding/Production-Rag/app/services/reranker.py) | **Two-Stage Listwise Reranker**: Evaluates top 20 Hybrid Search candidates against the user query in a single structured JSON call to `gemini-2.5-flash`, scoring each 0.0–10.0 and returning the top 5 highest-precision chunks (with exponential backoff & graceful fallback). |
 | [app/services/gemini.py](file:///c:/Coding/Production-Rag/app/services/gemini.py) | **Google GenAI Client Wrapper**: Uses the official `google-genai` SDK. Implements `embed_texts` (768-dim embeddings in batches of 10 with `RETRIEVAL_DOCUMENT`), `embed_query` (with `RETRIEVAL_QUERY`), and `generate_rag_answer` (using `gemini-2.5-flash`). Wrapped in exponential backoff retry to handle free-tier API rate limits. |
 
 ---
@@ -151,15 +155,16 @@ flowchart TD
 | [app/api/v1/auth.py](file:///c:/Coding/Production-Rag/app/api/v1/auth.py) | **Auth Router**: Endpoints: `POST /api/v1/auth/register` (creates user, bcrypt hash), `POST /api/v1/auth/login` (verifies credentials, issues JWT), and `GET /api/v1/auth/me` (returns current user profile). |
 | [app/api/v1/documents.py](file:///c:/Coding/Production-Rag/app/api/v1/documents.py) | **Document Management Router**: `POST /api/v1/documents/upload` (orchestrates upload -> extract -> chunk -> embed -> store), `GET /api/v1/documents` (lists user documents with case-insensitive `?filename=` search via PostgreSQL `ILIKE`), and `DELETE /api/v1/documents/{id}` (dual-store deletion: purges vectors from ChromaDB and row from PostgreSQL). |
 | [app/api/v1/conversations.py](file:///c:/Coding/Production-Rag/app/api/v1/conversations.py) | **Conversation Management & Multi-Turn Chat Router**: `POST /conversations` (create thread), `GET /conversations` (list threads), `GET /conversations/{id}` (fetch thread with full history), `DELETE /conversations/{id}` (cascading delete), and `POST /conversations/{id}/messages` (multi-turn conversational RAG). |
-| [app/api/v1/rag.py](file:///c:/Coding/Production-Rag/app/api/v1/rag.py) | **RAG Query Router**: `POST /api/v1/rag/query`: Embeds the user question (768 dims), queries ChromaDB strictly scoped to `user_id`, formats retrieved chunks with filename and page citations, prompts Gemini Flash, and returns the grounded answer with citations. |
+| [app/api/v1/rag.py](file:///c:/Coding/Production-Rag/app/api/v1/rag.py) | **RAG Query Router**: `POST /api/v1/rag/query` (standard JSON answer with sources) and `POST /api/v1/rag/query/stream` (real-time token streaming over Server-Sent Events with immediate source emissions). |
 
 ---
 
-### 9. Application Entrypoint
+### 9. Application Entrypoint & Frontend
 
 | File | Purpose & Responsibilities |
 |---|---|
-| [app/main.py](file:///c:/Coding/Production-Rag/app/main.py) | **FastAPI Application Entrypoint**: Initializes the `FastAPI` instance with title and metadata. Registers all sub-routers (`auth_router`, `documents_router`, `rag_router`) under the `/api/v1` prefix. Exposes a root `/health` check route. |
+| [app/main.py](file:///c:/Coding/Production-Rag/app/main.py) | **FastAPI Application Entrypoint**: Initializes the `FastAPI` instance with title and metadata. Registers all sub-routers (`auth_router`, `documents_router`, `conversations_router`, `rag_router`) under `/api/v1`. Mounts the static frontend at root `/`. |
+| [app/static/index.html](file:///c:/Coding/Production-Rag/app/static/index.html) | **Single-Page Application (SPA) Frontend**: Modern dark-theme UI with authentication (JWT stored in localStorage), PDF/TXT drag-and-drop document upload, conversation threads sidebar, and real-time SSE token-by-token answer streaming with interactive page and section source badges. |
 
 ---
 

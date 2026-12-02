@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from app.api.v1.auth import router as auth_router
 from app.api.v1.documents import router as documents_router
 from app.api.v1.rag import router as rag_router
@@ -21,3 +22,7 @@ app.include_router(rag_router, prefix="/api/v1")
 def health_check():
     """Simple health check endpoint."""
     return {"status": "healthy"}
+
+
+# Mount static frontend Single Page Application (HTML/CSS/JS)
+app.mount("/", StaticFiles(directory="app/static", html=True), name="static")

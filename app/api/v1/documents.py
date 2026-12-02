@@ -155,4 +155,3 @@ def delete_document(
     db.commit()
 
     return {"detail": f"Document '{document.filename}' and its vector embeddings were successfully deleted."}
-

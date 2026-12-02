@@ -1,6 +1,6 @@
 import time
 import logging
-from typing import Literal
+from typing import Literal, Generator
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
@@ -100,6 +100,7 @@ def generate_rag_answer(
             f"--- Document Excerpt {idx} ---\n"
             f"File: {chunk.get('filename')}\n"
             f"Page: {chunk.get('page')}\n"
+            f"Section: {chunk.get('section', 'General')}\n"
             f"Content:\n{chunk.get('text')}\n"
         )
     formatted_context = "\n".join(context_sections)
@@ -107,7 +108,7 @@ def generate_rag_answer(
     system_instruction = (
         "You are an accurate, reliable RAG (Retrieval-Augmented Generation) assistant. "
         "Answer the user's question using ONLY the provided document excerpts. "
-        "Explicitly cite the source filename and page number for each key point in your answer. "
+        "Explicitly cite the source filename, page number, and section for each key point in your answer (e.g. [Report.pdf, Page 2, Section: Executive Summary]). "
         "If the answer cannot be determined from the provided excerpts, politely state that the "
         "information is not available in the uploaded documents. Do not speculate or use outside knowledge."
     )
@@ -172,6 +173,7 @@ def generate_conversational_rag_answer(
                 f"--- Document Excerpt {idx} ---\n"
                 f"File: {chunk.get('filename')}\n"
                 f"Page: {chunk.get('page')}\n"
+                f"Section: {chunk.get('section', 'General')}\n"
                 f"Content:\n{chunk.get('text')}\n"
             )
         formatted_context = "\n".join(context_sections)
@@ -189,7 +191,7 @@ def generate_conversational_rag_answer(
         "You are an accurate, helpful conversational RAG (Retrieval-Augmented Generation) assistant. "
         "You maintain conversational context from previous messages while answering user questions. "
         "Ground all factual statements strictly in the provided document excerpts. "
-        "Explicitly cite the source filename and page number for facts derived from documents (e.g. [Report.pdf, Page 3]). "
+        "Explicitly cite the source filename, page number, and section for facts derived from documents (e.g. [Report.pdf, Page 3, Section: Overview]). "
         "If the document excerpts do not contain the answer, politely inform the user that the information "
         "cannot be found in their uploaded documents, while remaining conversational and helpful based on prior chat history. "
         "Do not fabricate facts or invent citations."
@@ -236,5 +238,60 @@ def generate_conversational_rag_answer(
             raise
 
     return "Unable to generate an answer at this time due to API limits."
+
+
+def stream_rag_answer(
+    question: str,
+    context_chunks: list[dict],
+) -> Generator[str, None, None]:
+    """
+    Streams an answer token-by-token using Gemini Flash based on retrieved document chunks.
+    Yields individual token strings as they arrive from the model.
+    """
+    if not context_chunks:
+        yield "I could not find any relevant information in your uploaded documents to answer this question."
+        return
+
+    context_sections: list[str] = []
+    for idx, chunk in enumerate(context_chunks, 1):
+        context_sections.append(
+            f"--- Document Excerpt {idx} ---\n"
+            f"File: {chunk.get('filename')}\n"
+            f"Page: {chunk.get('page')}\n"
+            f"Section: {chunk.get('section', 'General')}\n"
+            f"Content:\n{chunk.get('text')}\n"
+        )
+    formatted_context = "\n".join(context_sections)
+
+    system_instruction = (
+        "You are an accurate, reliable RAG (Retrieval-Augmented Generation) assistant. "
+        "Answer the user's question using ONLY the provided document excerpts. "
+        "Explicitly cite the source filename, page number, and section for each key point in your answer (e.g. [Report.pdf, Page 2, Section: Executive Summary]). "
+        "If the answer cannot be determined from the provided excerpts, politely state that the "
+        "information is not available in the uploaded documents. Do not speculate or use outside knowledge."
+    )
+
+    user_prompt = (
+        f"Context Excerpts:\n{formatted_context}\n\n"
+        f"User Question: {question}\n\n"
+        "Please provide a clear and well-structured answer citing your sources."
+    )
+
+    try:
+        response_stream = gemini_client.models.generate_content_stream(
+            model=settings.LLM_MODEL,
+            contents=user_prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                temperature=0.2,
+            ),
+        )
+        for chunk in response_stream:
+            if chunk.text:
+                yield chunk.text
+    except Exception as e:
+        logger.error(f"Error during streaming RAG generation: {e}")
+        yield f"\n[Generation error: {str(e)}]"
+
 
 

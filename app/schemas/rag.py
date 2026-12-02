@@ -5,6 +5,7 @@ class SourceItem(BaseModel):
     """Represents a retrieved chunk cited in the answer."""
     filename: str
     page: int
+    section: str = "General"
     text: str
     chunk_index: int
 

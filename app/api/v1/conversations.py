@@ -4,7 +4,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
-from app.db.chroma import query_vector_db
+from app.db.chroma import hybrid_search
 from app.db.session import get_db
 from app.models.conversation import Conversation, Message, MessageRole
 from app.models.user import User
@@ -159,10 +159,11 @@ def send_message(
         for msg in conversation.messages[-8:]
     ]
 
-    # 3. Retrieve relevant document chunks from ChromaDB (user-scoped)
+    # 3. Retrieve relevant document chunks using Hybrid Search (Vector + BM25 + RRF)
     try:
         query_embedding = embed_query(chat_in.content)
-        context_chunks = query_vector_db(
+        context_chunks = hybrid_search(
+            query_text=chat_in.content,
             query_embedding=query_embedding,
             user_id=current_user.id,
             top_k=5,

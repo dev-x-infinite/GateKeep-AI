@@ -1,10 +1,12 @@
+import json
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 
 from app.api.deps import get_current_user
-from app.db.chroma import query_vector_db
+from app.db.chroma import hybrid_search
 from app.models.user import User
 from app.schemas.rag import QueryRequest, QueryResponse, SourceItem
-from app.services.gemini import embed_query, generate_rag_answer
+from app.services.gemini import embed_query, generate_rag_answer, stream_rag_answer
 
 router = APIRouter(prefix="/rag", tags=["rag"])
 
@@ -30,9 +32,10 @@ def ask_question(
             detail=f"Failed to embed query: {str(e)}",
         )
 
-    # 2. Retrieve top_k chunks from ChromaDB filtered by user_id
+    # 2. Retrieve top_k chunks using Hybrid Search (Vector + BM25 with RRF)
     try:
-        context_chunks = query_vector_db(
+        context_chunks = hybrid_search(
+            query_text=query_in.question,
             query_embedding=query_embedding,
             user_id=current_user.id,
             top_k=query_in.top_k,
@@ -40,7 +43,7 @@ def ask_question(
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Vector search failed: {str(e)}",
+            detail=f"Hybrid search failed: {str(e)}",
         )
 
     # If no documents or chunks exist for this user
@@ -70,6 +73,7 @@ def ask_question(
         SourceItem(
             filename=c["filename"],
             page=c["page"],
+            section=c.get("section", "General"),
             text=c["text"],
             chunk_index=c["chunk_index"],
         )
@@ -77,3 +81,69 @@ def ask_question(
     ]
 
     return QueryResponse(answer=answer, sources=sources)
+
+
+@router.post("/query/stream")
+def ask_question_stream(
+    query_in: QueryRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Streams the RAG answer token-by-token over Server-Sent Events (SSE).
+    Emits structured JSON events:
+    1. {"type": "sources", "sources": [...]} - emitted immediately so UI can render citations
+    2. {"type": "token", "content": "..."} - emitted as each token arrives from Gemini
+    3. {"type": "done"} - emitted when stream completes
+    """
+    try:
+        query_embedding = embed_query(query_in.question)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to embed query: {str(e)}",
+        )
+
+    try:
+        context_chunks = hybrid_search(
+            query_text=query_in.question,
+            query_embedding=query_embedding,
+            user_id=current_user.id,
+            top_k=query_in.top_k,
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Hybrid search failed: {str(e)}",
+        )
+
+    def sse_event_generator():
+        # 1. Emit sources first so the client can display citations immediately
+        sources_payload = [
+            {
+                "filename": c["filename"],
+                "page": c["page"],
+                "section": c.get("section", "General"),
+                "text": c["text"],
+                "chunk_index": c["chunk_index"],
+            }
+            for c in context_chunks
+        ]
+        yield f"data: {json.dumps({'type': 'sources', 'sources': sources_payload})}\n\n"
+
+        # 2. Stream tokens from Gemini Flash
+        for token in stream_rag_answer(query_in.question, context_chunks):
+            yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
+
+        # 3. Stream completion event
+        yield f"data: {json.dumps({'type': 'done'})}\n\n"
+
+    return StreamingResponse(
+        sse_event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+

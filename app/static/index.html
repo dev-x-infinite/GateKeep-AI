@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Production RAG Studio</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-hover: #334155;
+      --border: #334155;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --danger: #ef4444;
+      --success: #10b981;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+    /* Navbar */
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    header h1 { font-size: 1.1rem; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    header .user-info { display: flex; align-items: center; gap: 12px; font-size: 0.9rem; }
+    button {
+      background: var(--primary);
+      color: white;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 500;
+      transition: background 0.15s;
+    }
+    button:hover { background: var(--primary-hover); }
+    button.secondary { background: var(--surface-hover); }
+    button.secondary:hover { background: #475569; }
+    button.danger { background: var(--danger); }
+    button.danger:hover { background: #dc2626; }
+
+    /* App Container */
+    .container {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* Sidebar */
+    aside {
+      width: 320px;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      padding: 16px;
+      overflow-y: auto;
+    }
+    .panel-section { display: flex; flex-direction: column; gap: 8px; }
+    .panel-section h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
+    .file-drop {
+      border: 2px dashed var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      text-align: center;
+      background: var(--bg);
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+    .doc-list, .conv-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 200px;
+      overflow-y: auto;
+    }
+    .doc-item, .conv-item {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 0.85rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      cursor: pointer;
+    }
+    .conv-item.active { border-color: var(--primary); background: #1e3a8a; }
+    .doc-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+
+    /* Main Chat Panel */
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+    }
+    .chat-header {
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border);
+      font-size: 1rem;
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .messages-container {
+      flex: 1;
+      padding: 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .message {
+      max-width: 80%;
+      padding: 12px 16px;
+      border-radius: 8px;
+      line-height: 1.5;
+      font-size: 0.95rem;
+      white-space: pre-wrap;
+    }
+    .message.user {
+      align-self: flex-end;
+      background: var(--primary);
+      color: white;
+      border-bottom-right-radius: 2px;
+    }
+    .message.assistant {
+      align-self: flex-start;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 2px;
+    }
+    .sources-box {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+    .source-tag {
+      display: inline-block;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      padding: 3px 8px;
+      border-radius: 4px;
+      margin: 3px 3px 0 0;
+      color: #38bdf8;
+    }
+
+    /* Input area */
+    .chat-input-bar {
+      padding: 16px 20px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      gap: 10px;
+    }
+    .chat-input-bar textarea {
+      flex: 1;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 6px;
+      font-size: 0.95rem;
+      resize: none;
+      height: 44px;
+      outline: none;
+    }
+    .chat-input-bar textarea:focus { border-color: var(--primary); }
+
+    /* Auth Modal */
+    .modal-backdrop {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.7);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 24px;
+      width: 360px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .modal h2 { font-size: 1.2rem; }
+    .modal input {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px;
+      border-radius: 6px;
+      outline: none;
+    }
+    .modal .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  </style>
+</head>
+<body>
+
+  <!-- Top Navbar -->
+  <header>
+    <h1><span>⚡</span> Production RAG Studio</h1>
+    <div class="user-info">
+      <span id="userEmail">Checking login...</span>
+      <button id="authBtn" onclick="toggleAuthModal()">Login / Register</button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="container">
+    <!-- Left Sidebar -->
+    <aside>
+      <!-- Document Upload Section -->
+      <div class="panel-section">
+        <h3>Upload Documents (PDF / TXT)</h3>
+        <input type="file" id="fileInput" accept=".pdf,.txt" style="display:none;" onchange="handleFileUpload()" />
+        <div class="file-drop" onclick="document.getElementById('fileInput').click()">
+          📂 Click to select PDF or TXT
+        </div>
+        <div id="uploadFeedback" style="font-size:0.8rem; color:var(--text-muted);"></div>
+      </div>
+
+      <!-- Uploaded Document List -->
+      <div class="panel-section">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h3>My Documents</h3>
+          <button class="secondary" style="padding:2px 8px; font-size:0.75rem;" onclick="loadDocuments()">↻</button>
+        </div>
+        <div class="doc-list" id="docList">
+          <div style="color:var(--text-muted); font-size:0.8rem;">No documents uploaded.</div>
+        </div>
+      </div>
+
+      <!-- Conversations Section -->
+      <div class="panel-section" style="flex:1;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h3>Conversations</h3>
+          <button class="secondary" style="padding:2px 8px; font-size:0.75rem;" onclick="createConversation()">+ New</button>
+        </div>
+        <div class="conv-list" id="convList"></div>
+      </div>
+    </aside>
+
+    <!-- Main Chat Workspace -->
+    <main>
+      <div class="chat-header">
+        <span id="chatTitle">Select or start a conversation</span>
+        <button class="secondary" id="clearChatBtn" style="display:none;" onclick="createConversation()">New Chat</button>
+      </div>
+
+      <div class="messages-container" id="messagesContainer">
+        <div class="message assistant">
+          Welcome to Production RAG!
+          1. Upload a PDF or TXT document on the left.
+          2. Ask any question below. Answers stream in real-time with verified page and section citations!
+        </div>
+      </div>
+
+      <div class="chat-input-bar">
+        <textarea id="promptInput" placeholder="Ask a question about your documents..." onkeydown="handleKeyDown(event)"></textarea>
+        <button id="sendBtn" onclick="sendMessage()">Send</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- Auth Modal -->
+  <div class="modal-backdrop" id="authModal" style="display:none;">
+    <div class="modal">
+      <h2 id="modalTitle">Login</h2>
+      <input type="email" id="modalEmail" placeholder="Email" />
+      <input type="password" id="modalPassword" placeholder="Password (min 6 chars)" />
+      <div id="modalError" style="color:var(--danger); font-size:0.8rem; display:none;"></div>
+      <div class="modal-actions">
+        <button class="secondary" onclick="toggleAuthMode()" id="switchAuthBtn">Switch to Register</button>
+        <button onclick="submitAuth()" id="submitAuthBtn">Login</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let token = localStorage.getItem("rag_token");
+    let isRegisterMode = false;
+    let activeConversationId = null;
+
+    // --- App Init ---
+    window.addEventListener("DOMContentLoaded", async () => {
+      if (token) {
+        await verifyUser();
+      } else {
+        showAuthModal(true);
+      }
+    });
+
+    async function verifyUser() {
+      try {
+        const res = await fetch("/api/v1/auth/me", {
+          headers: { "Authorization": `Bearer ${token}` }
+        });
+        if (res.ok) {
+          const user = await res.json();
+          document.getElementById("userEmail").textContent = user.email;
+          document.getElementById("authBtn").textContent = "Logout";
+          document.getElementById("authBtn").onclick = logout;
+          loadDocuments();
+          loadConversations();
+        } else {
+          logout();
+        }
+      } catch (err) {
+        logout();
+      }
+    }
+
+    function logout() {
+      localStorage.removeItem("rag_token");
+      token = null;
+      document.getElementById("userEmail").textContent = "Not logged in";
+      document.getElementById("authBtn").textContent = "Login / Register";
+      document.getElementById("authBtn").onclick = () => showAuthModal(true);
+      document.getElementById("docList").innerHTML = "";
+      document.getElementById("convList").innerHTML = "";
+    }
+
+    // --- Auth Modal Logic ---
+    function showAuthModal(show) {
+      document.getElementById("authModal").style.display = show ? "flex" : "none";
+      document.getElementById("modalError").style.display = "none";
+    }
+
+    function toggleAuthMode() {
+      isRegisterMode = !isRegisterMode;
+      document.getElementById("modalTitle").textContent = isRegisterMode ? "Register Account" : "Login";
+      document.getElementById("submitAuthBtn").textContent = isRegisterMode ? "Register" : "Login";
+      document.getElementById("switchAuthBtn").textContent = isRegisterMode ? "Switch to Login" : "Switch to Register";
+    }
+
+    async function submitAuth() {
+      const email = document.getElementById("modalEmail").value.trim();
+      const password = document.getElementById("modalPassword").value.trim();
+      const errBox = document.getElementById("modalError");
+
+      if (!email || !password) {
+        errBox.textContent = "Please fill in all fields.";
+        errBox.style.display = "block";
+        return;
+      }
+
+      const endpoint = isRegisterMode ? "/api/v1/auth/register" : "/api/v1/auth/login";
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password })
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          errBox.textContent = data.detail || "Authentication failed.";
+          errBox.style.display = "block";
+          return;
+        }
+
+        if (isRegisterMode) {
+          toggleAuthMode();
+          errBox.style.color = "var(--success)";
+          errBox.textContent = "Account created! Please log in.";
+          errBox.style.display = "block";
+        } else {
+          token = data.access_token;
+          localStorage.setItem("rag_token", token);
+          showAuthModal(false);
+          await verifyUser();
+        }
+      } catch (err) {
+        errBox.textContent = "Server connection error.";
+        errBox.style.display = "block";
+      }
+    }
+
+    // --- Document Management ---
+    async function loadDocuments() {
+      if (!token) return;
+      const res = await fetch("/api/v1/documents", {
+        headers: { "Authorization": `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const docs = await res.json();
+        const container = document.getElementById("docList");
+        container.innerHTML = "";
+        if (docs.length === 0) {
+          container.innerHTML = '<div style="color:var(--text-muted); font-size:0.8rem;">No documents uploaded.</div>';
+          return;
+        }
+        docs.forEach(doc => {
+          const item = document.createElement("div");
+          item.className = "doc-item";
+          item.innerHTML = `
+            <span title="${doc.filename}">${doc.filename} (${doc.chunk_count} chunks)</span>
+            <button class="danger" style="padding:2px 6px; font-size:0.7rem;" onclick="deleteDoc('${doc.id}')">✕</button>
+          `;
+          container.appendChild(item);
+        });
+      }
+    }
+
+    async function handleFileUpload() {
+      const fileInput = document.getElementById("fileInput");
+      const file = fileInput.files[0];
+      if (!file || !token) return;
+
+      const feedback = document.getElementById("uploadFeedback");
+      feedback.textContent = `Uploading & chunking ${file.name}...`;
+
+      const formData = new FormData();
+      formData.append("file", file);
+
+      try {
+        const res = await fetch("/api/v1/documents/upload", {
+          method: "POST",
+          headers: { "Authorization": `Bearer ${token}` },
+          body: formData,
+        });
+        if (res.ok) {
+          feedback.textContent = `Success! Processed ${file.name}`;
+          fileInput.value = "";
+          loadDocuments();
+        } else {
+          const data = await res.json();
+          feedback.textContent = `Error: ${data.detail || "Upload failed"}`;
+        }
+      } catch (err) {
+        feedback.textContent = "Network error during upload.";
+      }
+    }
+
+    async function deleteDoc(docId) {
+      if (!confirm("Delete this document and purge its vector embeddings?")) return;
+      await fetch(`/api/v1/documents/${docId}`, {
+        method: "DELETE",
+        headers: { "Authorization": `Bearer ${token}` }
+      });
+      loadDocuments();
+    }
+
+    // --- Conversations ---
+    async function loadConversations() {
+      if (!token) return;
+      const res = await fetch("/api/v1/conversations", {
+        headers: { "Authorization": `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const convs = await res.json();
+        const container = document.getElementById("convList");
+        container.innerHTML = "";
+        convs.forEach(c => {
+          const item = document.createElement("div");
+          item.className = `conv-item ${c.id === activeConversationId ? "active" : ""}`;
+          item.innerHTML = `
+            <span onclick="selectConversation('${c.id}')">${c.title}</span>
+            <button class="secondary" style="padding:2px 6px; font-size:0.7rem;" onclick="deleteConversation('${c.id}')">✕</button>
+          `;
+          container.appendChild(item);
+        });
+      }
+    }
+
+    async function createConversation() {
+      if (!token) return;
+      const res = await fetch("/api/v1/conversations", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ title: "New Conversation" })
+      });
+      if (res.ok) {
+        const conv = await res.json();
+        selectConversation(conv.id);
+        loadConversations();
+      }
+    }
+
+    async function selectConversation(convId) {
+      activeConversationId = convId;
+      document.getElementById("clearChatBtn").style.display = "block";
+      const res = await fetch(`/api/v1/conversations/${convId}`, {
+        headers: { "Authorization": `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        document.getElementById("chatTitle").textContent = data.title;
+        const msgBox = document.getElementById("messagesContainer");
+        msgBox.innerHTML = "";
+        data.messages.forEach(m => {
+          appendMessage(m.role, m.content, m.sources);
+        });
+        loadConversations();
+      }
+    }
+
+    async function deleteConversation(convId) {
+      await fetch(`/api/v1/conversations/${convId}`, {
+        method: "DELETE",
+        headers: { "Authorization": `Bearer ${token}` }
+      });
+      if (activeConversationId === convId) {
+        activeConversationId = null;
+        document.getElementById("chatTitle").textContent = "Select or start a conversation";
+        document.getElementById("messagesContainer").innerHTML = "";
+      }
+      loadConversations();
+    }
+
+    // --- Messaging & Real-Time SSE Token Streaming ---
+    function handleKeyDown(e) {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    }
+
+    async function sendMessage() {
+      const input = document.getElementById("promptInput");
+      const text = input.value.trim();
+      if (!text || !token) return;
+      input.value = "";
+
+      // Append user bubble
+      appendMessage("user", text);
+
+      // Create assistant bubble container for streaming tokens
+      const assistantBubble = appendMessage("assistant", "");
+      const sourcesBox = document.createElement("div");
+      sourcesBox.className = "sources-box";
+      assistantBubble.appendChild(sourcesBox);
+
+      // Connect to SSE streaming endpoint
+      try {
+        const response = await fetch("/api/v1/rag/query/stream", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${token}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ question: text, top_k: 4 })
+        });
+
+        if (!response.ok) {
+          assistantBubble.textContent = "Error generating response.";
+          return;
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let fullAnswer = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          const chunk = decoder.decode(value);
+          const lines = chunk.split("\n\n");
+
+          for (const line of lines) {
+            if (line.startsWith("data: ")) {
+              try {
+                const data = JSON.parse(line.slice(6));
+                if (data.type === "sources") {
+                  sourcesBox.innerHTML = "<strong>Sources:</strong><br>";
+                  data.sources.forEach(s => {
+                    const tag = document.createElement("span");
+                    tag.className = "source-tag";
+                    tag.textContent = `📄 ${s.filename} (p. ${s.page}) [${s.section || 'General'}]`;
+                    sourcesBox.appendChild(tag);
+                  });
+                } else if (data.type === "token") {
+                  fullAnswer += data.content;
+                  // Update text preserving sources at the bottom
+                  assistantBubble.childNodes[0].nodeValue = fullAnswer;
+                  document.getElementById("messagesContainer").scrollTop = document.getElementById("messagesContainer").scrollHeight;
+                }
+              } catch (e) {}
+            }
+          }
+        }
+      } catch (err) {
+        assistantBubble.textContent = "Failed to stream answer from server.";
+      }
+    }
+
+    function appendMessage(role, content, sources) {
+      const container = document.getElementById("messagesContainer");
+      const msg = document.createElement("div");
+      msg.className = `message ${role}`;
+      msg.appendChild(document.createTextNode(content));
+
+      if (sources && sources.length > 0) {
+        const srcDiv = document.createElement("div");
+        srcDiv.className = "sources-box";
+        srcDiv.innerHTML = "<strong>Sources:</strong><br>";
+        sources.forEach(s => {
+          const tag = document.createElement("span");
+          tag.className = "source-tag";
+          tag.textContent = `📄 ${s.filename} (p. ${s.page}) [${s.section || 'General'}]`;
+          srcDiv.appendChild(tag);
+        });
+        msg.appendChild(srcDiv);
+      }
+
+      container.appendChild(msg);
+      container.scrollTop = container.scrollHeight;
+      return msg;
+    }
+  </script>
+</body>
+</html>
