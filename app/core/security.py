@@ -1,3 +1,6 @@
+import hashlib
+import secrets
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from jose import jwt
@@ -36,9 +39,24 @@ def create_access_token(subject: str | Any, expires_delta: timedelta | None = No
 
     payload = {
         "sub": str(subject),
+        "jti": uuid.uuid4().hex,
         "iat": now,
         "exp": expire,
     }
 
     encoded_jwt = jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
     return encoded_jwt
+
+
+def create_refresh_token() -> str:
+    """
+    Generate a cryptographically secure, high-entropy opaque refresh token.
+    """
+    return secrets.token_urlsafe(48)
+
+
+def hash_token(token: str) -> str:
+    """
+    Compute a deterministic SHA-256 hex digest of an opaque token for safe DB storage.
+    """
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()

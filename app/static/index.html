@@ -336,8 +336,24 @@
       }
     }
 
-    function logout() {
+    async function logout() {
+      const refreshToken = localStorage.getItem("rag_refresh_token");
+      if (token) {
+        try {
+          await fetch("/api/v1/auth/logout", {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${token}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ refresh_token: refreshToken })
+          });
+        } catch (err) {
+          // Ignore network errors during client-side cleanup
+        }
+      }
       localStorage.removeItem("rag_token");
+      localStorage.removeItem("rag_refresh_token");
       token = null;
       document.getElementById("userEmail").textContent = "Not logged in";
       document.getElementById("authBtn").textContent = "Login / Register";
@@ -393,6 +409,9 @@
         } else {
           token = data.access_token;
           localStorage.setItem("rag_token", token);
+          if (data.refresh_token) {
+            localStorage.setItem("rag_refresh_token", data.refresh_token);
+          }
           showAuthModal(false);
           await verifyUser();
         }

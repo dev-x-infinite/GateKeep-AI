@@ -4,6 +4,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.core.rate_limiter import rate_limit
 from app.db.chroma import hybrid_search
 from app.db.session import get_db
 from app.models.conversation import Conversation, Message, MessageRole
@@ -121,6 +122,7 @@ def delete_conversation(
     "/{conversation_id}/messages",
     response_model=ChatResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(rate_limit(max_requests=20, window_seconds=60, scope="chat_message"))],
 )
 def send_message(
     conversation_id: uuid.UUID,

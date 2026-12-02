@@ -92,6 +92,7 @@ flowchart TD
 | [alembic/versions/001_create_users_table.py](file:///c:/Coding/Production-Rag/alembic/versions/001_create_users_table.py) | **Users Migration**: Creates the `users` table with UUID primary key, indexed unique `email`, `hashed_password`, and UTC `created_at`. Includes full `upgrade()` and `downgrade()` methods. |
 | [alembic/versions/002_create_documents_table.py](file:///c:/Coding/Production-Rag/alembic/versions/002_create_documents_table.py) | **Documents Migration**: Creates the `documents` table linked to `users.id` via Foreign Key with `CASCADE` delete, status column (`processing`, `ready`, `failed`), `chunk_count`, and created timestamp. |
 | [alembic/versions/003_create_chat_history_tables.py](file:///c:/Coding/Production-Rag/alembic/versions/003_create_chat_history_tables.py) | **Chat History Migration**: Creates the `conversations` and `messages` tables with cascading foreign keys, JSON source storage, and timestamps. |
+| [alembic/versions/004_create_refresh_tokens_table.py](file:///c:/Coding/Production-Rag/alembic/versions/004_create_refresh_tokens_table.py) | **Refresh & Revoked Tokens Migration**: Creates `refresh_tokens` (SHA-256 hashed refresh tokens with rotation/revocation) and `revoked_access_tokens` (`jti` blacklist for immediate logout). |
 
 ---
 
@@ -99,8 +100,10 @@ flowchart TD
 
 | File | Purpose & Responsibilities |
 |---|---|
-| [app/core/config.py](file:///c:/Coding/Production-Rag/app/core/config.py) | **Centralized Settings**: Uses `pydantic-settings` to parse and validate `.env` variables at application boot. Exposes a typed singleton `settings` object (`settings.DATABASE_URL`, `settings.GEMINI_API_KEY`, `settings.LLM_MODEL`). Prevents the app from starting if any required secret is missing. |
-| [app/core/security.py](file:///c:/Coding/Production-Rag/app/core/security.py) | **Cryptography & Token Logic**: Configures `passlib.context.CryptContext` with `bcrypt` for one-way salted password hashing (`get_password_hash`, `verify_password`). Uses `jose.jwt` to sign and encode stateless JWT tokens (`create_access_token`) containing subject ID and expiration claims. |
+| [app/core/config.py](file:///c:/Coding/Production-Rag/app/core/config.py) | **Centralized Settings**: Uses `pydantic-settings` to parse and validate `.env` variables at application boot. Exposes a typed singleton `settings` object (`settings.DATABASE_URL`, `settings.GEMINI_API_KEY`, `settings.LLM_MODEL`, `settings.LOG_LEVEL`). Prevents the app from starting if any required secret is missing. |
+| [app/core/security.py](file:///c:/Coding/Production-Rag/app/core/security.py) | **Cryptography & Token Logic**: Configures `passlib.context.CryptContext` with `bcrypt` for password hashing (`get_password_hash`, `verify_password`), signs short-lived JWT access tokens with `jti` (`create_access_token`), and generates/hashes opaque refresh tokens (`create_refresh_token`, `hash_token`). |
+| [app/core/logging.py](file:///c:/Coding/Production-Rag/app/core/logging.py) | **Structured JSON Logging**: Configures `JsonFormatter` and `request_id_ctx` (`ContextVar`) so every log line across the app and Uvicorn emits structured JSON with `timestamp`, `level`, `request_id`, and extra metadata. |
+| [app/core/rate_limiter.py](file:///c:/Coding/Production-Rag/app/core/rate_limiter.py) | **Sliding-Window Rate Limiter**: Thread-safe in-memory `SlidingWindowRateLimiter` and `rate_limit(...)` FastAPI dependency enforcing per-IP/per-scope quotas with HTTP `429` and `Retry-After` headers. |
 
 ---
 
@@ -121,6 +124,7 @@ flowchart TD
 | [app/models/user.py](file:///c:/Coding/Production-Rag/app/models/user.py) | **User Entity**: SQLAlchemy 2.0 model for the `users` table. Defines UUID primary key (`uuid.uuid4`), unique indexed `email`, `hashed_password`, `created_at`, and a one-to-many relationship (`documents`) with `cascade="all, delete-orphan"`. |
 | [app/models/document.py](file:///c:/Coding/Production-Rag/app/models/document.py) | **Document Entity**: SQLAlchemy 2.0 model for the `documents` table. Defines `DocumentStatus` enum (`processing`, `ready`, `failed`), `user_id` foreign key with index, `filename`, `chunk_count`, and `created_at`. Back-populates `user`. |
 | [app/models/conversation.py](file:///c:/Coding/Production-Rag/app/models/conversation.py) | **Conversation & Message Entities**: Models for `conversations` (user-scoped threads) and `messages` (ordered turns with `role`, `content`, and JSON `sources`). |
+| [app/models/refresh_token.py](file:///c:/Coding/Production-Rag/app/models/refresh_token.py) | **Refresh & Revoked Token Entities**: `RefreshToken` (hashed refresh tokens for rotation) and `RevokedAccessToken` (`jti` blacklist for immediate logout). |
 
 ---
 
@@ -152,7 +156,7 @@ flowchart TD
 | File | Purpose & Responsibilities |
 |---|---|
 | [app/api/deps.py](file:///c:/Coding/Production-Rag/app/api/deps.py) | **Authentication Dependency**: Uses FastAPI's `HTTPBearer` to extract the Bearer token from the `Authorization` header. Decodes JWT, validates claims, checks user existence in PostgreSQL, and injects `current_user: User` into protected routes. |
-| [app/api/v1/auth.py](file:///c:/Coding/Production-Rag/app/api/v1/auth.py) | **Auth Router**: Endpoints: `POST /api/v1/auth/register` (creates user, bcrypt hash), `POST /api/v1/auth/login` (verifies credentials, issues JWT), and `GET /api/v1/auth/me` (returns current user profile). |
+| [app/api/v1/auth.py](file:///c:/Coding/Production-Rag/app/api/v1/auth.py) | **Auth Router**: Endpoints: `POST /api/v1/auth/register`, `POST /api/v1/auth/login` (issues access + refresh tokens), `POST /api/v1/auth/refresh` (rotates refresh tokens with reuse detection), `POST /api/v1/auth/logout` (revokes refresh token & blacklists access `jti`), and `GET /api/v1/auth/me`. |
 | [app/api/v1/documents.py](file:///c:/Coding/Production-Rag/app/api/v1/documents.py) | **Document Management Router**: `POST /api/v1/documents/upload` (orchestrates upload -> extract -> chunk -> embed -> store), `GET /api/v1/documents` (lists user documents with case-insensitive `?filename=` search via PostgreSQL `ILIKE`), and `DELETE /api/v1/documents/{id}` (dual-store deletion: purges vectors from ChromaDB and row from PostgreSQL). |
 | [app/api/v1/conversations.py](file:///c:/Coding/Production-Rag/app/api/v1/conversations.py) | **Conversation Management & Multi-Turn Chat Router**: `POST /conversations` (create thread), `GET /conversations` (list threads), `GET /conversations/{id}` (fetch thread with full history), `DELETE /conversations/{id}` (cascading delete), and `POST /conversations/{id}/messages` (multi-turn conversational RAG). |
 | [app/api/v1/rag.py](file:///c:/Coding/Production-Rag/app/api/v1/rag.py) | **RAG Query Router**: `POST /api/v1/rag/query` (standard JSON answer with sources) and `POST /api/v1/rag/query/stream` (real-time token streaming over Server-Sent Events with immediate source emissions). |

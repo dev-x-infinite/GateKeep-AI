@@ -16,9 +16,20 @@ class LoginRequest(BaseModel):
 
 
 class Token(BaseModel):
-    """Response returned upon successful authentication."""
+    """Response returned upon successful authentication or token refresh."""
     access_token: str
+    refresh_token: str
     token_type: str = "bearer"
+
+
+class RefreshRequest(BaseModel):
+    """Payload to exchange a refresh token for a new token pair."""
+    refresh_token: str = Field(..., min_length=10)
+
+
+class LogoutRequest(BaseModel):
+    """Optional payload to revoke a specific refresh token on logout."""
+    refresh_token: str | None = Field(default=None)
 
 
 class UserResponse(BaseModel):

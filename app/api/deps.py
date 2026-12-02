@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db
+from app.models.refresh_token import RevokedAccessToken
 from app.models.user import User
 
 # HTTPBearer tells FastAPI and Swagger that requests use standard "Authorization: Bearer <token>"
@@ -35,10 +36,14 @@ def get_current_user(
             algorithms=[settings.ALGORITHM]
         )
         user_id_str: str | None = payload.get("sub")
+        jti: str | None = payload.get("jti")
         if user_id_str is None:
             raise credentials_exception
         user_id = uuid.UUID(user_id_str)
     except (JWTError, ValueError):
+        raise credentials_exception
+
+    if jti and db.query(RevokedAccessToken).filter(RevokedAccessToken.jti == jti).first():
         raise credentials_exception
 
     user = db.query(User).filter(User.id == user_id).first()

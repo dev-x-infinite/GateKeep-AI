@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 
 from app.api.deps import get_current_user
+from app.core.rate_limiter import rate_limit
 from app.db.chroma import hybrid_search
 from app.models.user import User
 from app.schemas.rag import QueryRequest, QueryResponse, SourceItem
@@ -11,7 +12,12 @@ from app.services.gemini import embed_query, generate_rag_answer, stream_rag_ans
 router = APIRouter(prefix="/rag", tags=["rag"])
 
 
-@router.post("/query", response_model=QueryResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/query",
+    response_model=QueryResponse,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(rate_limit(max_requests=15, window_seconds=60, scope="rag_query"))],
+)
 def ask_question(
     query_in: QueryRequest,
     current_user: User = Depends(get_current_user),
@@ -83,7 +89,10 @@ def ask_question(
     return QueryResponse(answer=answer, sources=sources)
 
 
-@router.post("/query/stream")
+@router.post(
+    "/query/stream",
+    dependencies=[Depends(rate_limit(max_requests=15, window_seconds=60, scope="rag_stream"))],
+)
 def ask_question_stream(
     query_in: QueryRequest,
     current_user: User = Depends(get_current_user),
